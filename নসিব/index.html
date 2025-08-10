@@ -1,0 +1,217 @@
+<!-- index.html - Telegram Web App (user facing) -->
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>EarnMini — Daily Earn & Ads</title>
+
+  <!-- Monetag SDK - আপনি যেটা দিলেন সেটাই যুক্ত করুন -->
+  <script src="//libtl.com/sdk.js" data-zone="9655506" data-sdk="show_9655506"></script>
+
+  <style>
+    /* সরল, পরিষ্কার স্টাইল — প্রয়োজনে পরিবর্তন করুন */
+    body{font-family:Inter,Arial,Helvetica, sans-serif;background:#f6f8fb;margin:0}
+    .container{max-width:880px;margin:24px auto;padding:20px;background:#fff;border-radius:12px;box-shadow:0 6px 20px rgba(15,15,15,0.06)}
+    h1{margin:0 0 12px;font-size:22px}
+    .row{display:flex;gap:12px;flex-wrap:wrap}
+    button{padding:10px 14px;border-radius:10px;border:none;cursor:pointer}
+    .card{padding:12px;border-radius:10px;background:#fafbff;margin-bottom:12px}
+    .muted{color:#666;font-size:13px}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>EarnMini — Daily Earn & Referrals</h1>
+    <div id="profile" class="card">
+      <div id="userName" style="font-weight:600">Telegram ইউজার</div>
+      <div class="muted" id="userId">ID: -</div>
+      <div class="muted" id="balance">ব্যালান্স: 0 কয়া কয়িণ</div>
+    </div>
+
+    <div class="row">
+      <button id="btnDaily" class="card">Daily Earn</button>
+      <button id="btnWatchAd" class="card">Watch Ad (Earn)</button>
+      <button id="btnTasks" class="card">TG Task</button>
+      <button id="btnRefer" class="card">Refer a Friend</button>
+      <button id="btnWithdraw" class="card">Withdraw</button>
+    </div>
+
+    <div id="log" class="card muted"></div>
+  </div>
+
+  <script>
+  /*******************************
+   * CONFIGURATION - বদলানোর জায়গা
+   *******************************/
+  const API_BASE = "https://your-backend.example.com/api"; // <-- এখানে আপনার ব্যাকএন্ড URL দিন
+  const MIN_WITHDRAW_AMOUNT = 100; // <-- এখানে মিনিমাম উইথড্র হলে কত কয়িণ সেট করবেন (বেঙ্গালি মন্তব্য)
+  const COINS_PER_DAILY = 10;     // দৈনিক রিওয়ার্ড
+  const COINS_PER_AD = 5;         // প্রতিটি অ্যাড দেখলে কত কয়িণ যাবে
+  const COINS_PER_REFERRAL = 20;  // রেফারে কত কয়িণ
+  /*******************************/
+
+  // Telegram Web App init (available when opened from Telegram)
+  const tg = window.Telegram?.WebApp;
+  if(tg){
+    tg.expand(); // fit
+  } else {
+    // development warning
+    console.warn("Not running inside Telegram WebApp. For testing you can mock user data.");
+  }
+
+  // UI elements
+  const userNameEl = document.getElementById('userName');
+  const userIdEl   = document.getElementById('userId');
+  const balanceEl  = document.getElementById('balance');
+  const logEl      = document.getElementById('log');
+
+  // simple state
+  let STATE = {
+    user: null,
+    balance: 0
+  };
+
+  // Helper: append log
+  function slog(txt){
+    logEl.innerHTML = new Date().toLocaleTimeString() + " — " + txt + "<br>" + logEl.innerHTML;
+  }
+
+  // 1) Telegram Login (if opened inside Telegram platform, Telegram provides initData)
+  function initFromTelegram(){
+    if(window.Telegram?.WebApp?.initDataUnsafe){
+      const u = window.Telegram.WebApp.initDataUnsafe.user || null;
+      if(u){
+        STATE.user = {id: u.id, first_name: u.first_name, username: u.username || null};
+        userNameEl.textContent = u.first_name + (u.username ? (" (@" + u.username + ")") : "");
+        userIdEl.textContent = "ID: " + u.id;
+        slog("Telegram থেকে ইউজার ডেটা লোড হয়েছে");
+        // Fetch profile & balance from backend
+        fetch(`${API_BASE}/user/${u.id}`)
+          .then(r => r.json())
+          .then(data => {
+            if(data && data.balance !== undefined){
+              STATE.balance = data.balance;
+              balanceEl.textContent = `ব্যালান্স: ${STATE.balance} কয়া কয়িণ`;
+            } else {
+              slog("ব্যাকএন্ড থেকে ইউজার ডেটা পাওয়া যায়নি — নতুন ইউজার হবে।");
+              balanceEl.textContent = `ব্যালান্স: ${STATE.balance} কয়া কয়িণ`;
+            }
+          }).catch(err => {
+            slog("ব্যাকএন্ড কলের ত্রুটি: " + err.message);
+          });
+      }
+    } else {
+      // not inside Telegram or no init data; for dev you can prompt manually
+      slog("Telegram init data পাওয়া যায়নি — ডেভ মোডে কাজ করুন অথবা Telegram-এ খুলুন।");
+    }
+  }
+
+  // Utilities to call backend
+  async function apiPOST(path, body){
+    const res = await fetch(API_BASE + path, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(body)
+    });
+    return res.json();
+  }
+
+  // Daily earn handler
+  document.getElementById('btnDaily').addEventListener('click', async ()=>{
+    if(!STATE.user){slog("এপ্প Telegram থেকে চালান যাতে আপনি লগইন থাকেন."); return;}
+    try{
+      const resp = await apiPOST('/earn/daily', {userId: STATE.user.id, coins: COINS_PER_DAILY});
+      if(resp.success){
+        STATE.balance = resp.balance;
+        balanceEl.textContent = `ব্যালান্স: ${STATE.balance} কয়া কয়িণ`;
+        slog(`Daily earn সফল — +${COINS_PER_DAILY} কয়িণ`);
+      } else {
+        slog("Daily earn: " + (resp.message || "Failed"));
+      }
+    }catch(e){slog("Server error: "+e.message);}
+  });
+
+  // Watch ad handler (Monetag SDK)
+  document.getElementById('btnWatchAd').addEventListener('click', async ()=>{
+    if(!STATE.user){slog("এপ্প Telegram থেকে চালান যাতে আপনি লগইন থাকেন."); return;}
+    slog("Ad চালু হচ্ছে...");
+    // Monetag SDK assumes global functions - sample workflow:
+    try{
+      window.libtl?.showAd?.(); // যদি SDK-র ফাংশন এভাবে থাকে (SDK অনুযায়ী সামঞ্জস্য রাখবেন)
+    } catch(e){ console.warn(e); }
+
+    // SDK-এ callback/set up বুঝে নিচে থাকা listener অনুযায়ী হ্যান্ডেল করবেন։
+    // এখানে আমরা উদাহরণস্বরূপ একটি POST ট্রিগার করছি যে অ্যাড ভিউ সফল হলে ব্যাকএন্ড কয়িণ যোগ করবে।
+    // আপনার Monetag SDK-র রিয়েল ইভেন্টে কলব্যাক পেতে SDK ডক দেখুন এবং সেখানে নিচের POST চালাবেন।
+
+    // For demo: simulate ad-watched complete after 2s (replace with real callback)
+    setTimeout(async ()=>{
+      try{
+        const resp = await apiPOST('/earn/ad', {userId: STATE.user.id, coins: COINS_PER_AD});
+        if(resp.success){
+          STATE.balance = resp.balance;
+          balanceEl.textContent = `ব্যালান্স: ${STATE.balance} কয়া কয়িণ`;
+          slog(`Ad দেখা সম্পন্ন — +${COINS_PER_AD} কয়িণ`);
+          // Example reward popup (you may replace with SDK popup)
+          alert(`আপনি পেয়েছেন ${COINS_PER_AD} কয়িণ!`);
+        } else {
+          slog("Ad reward failed: " + (resp.message||""));
+        }
+      }catch(e){slog("Server error: "+e.message);}
+    }, 2000);
+  });
+
+  // TG Task — আপনি যে টাস্ক দেবেন তা ব্যাকএন্ডে রাখুন, এখানে শুধু লিস্ট দেখানো হবে
+  document.getElementById('btnTasks').addEventListener('click', async ()=>{
+    if(!STATE.user){slog("এপ্প Telegram থেকে চালান যাতে আপনি লগইন থাকেন."); return;}
+    // Get tasks from backend
+    try{
+      const r = await fetch(API_BASE + `/tasks`);
+      const data = await r.json();
+      if(Array.isArray(data.tasks)){
+        let s = "উপলব্ধ টাস্ক:\n";
+        data.tasks.forEach(t => s += `- ${t.title} — reward: ${t.coins} কয়িণ\n`);
+        alert(s);
+      } else {
+        alert("কোন টাস্ক পাওয়া যায়নি");
+      }
+    }catch(e){slog("ত্রুটি: "+e.message);}
+  });
+
+  // Referral — show referral link to share
+  document.getElementById('btnRefer').addEventListener('click', ()=>{
+    if(!STATE.user){slog("এপ্প Telegram থেকে চালান যাতে আপনি লগইন থাকেন."); return;}
+    const referLink = `https://t.me/YourBot?start=ref_${STATE.user.id}`; // <-- আপনার bot username দিন
+    // Change above link if you use deep-linking or short-url
+    prompt("আপনার রেফারাল লিঙ্ক — কপি করে শেয়ার করুন:", referLink);
+  });
+
+  // Withdraw flow
+  document.getElementById('btnWithdraw').addEventListener('click', async ()=>{
+    if(!STATE.user){slog("এপ্প Telegram থেকে চালান যাতে আপনি লগইন থাকেন."); return;}
+    const want = parseInt(prompt(`উইথড্র করতে চান কত কয়িণ? (মিনিমাম ${MIN_WITHDRAW_AMOUNT})`),10);
+    if(isNaN(want) || want <= 0){alert("বৈধ সংখ্যা দিন"); return;}
+    if(want < MIN_WITHDRAW_AMOUNT){alert(`উইথড্র মিনিমাম ${MIN_WITHDRAW_AMOUNT} কয়িণ।`); return;}
+    if(want > STATE.balance){alert("আপনার ব্যালান্স পর্যাপ্ত নয়"); return;}
+
+    // request withdraw
+    try{
+      const resp = await apiPOST('/withdraw/request', {userId: STATE.user.id, amount: want});
+      if(resp.success){
+        STATE.balance = resp.balance;
+        balanceEl.textContent = `ব্যালান্স: ${STATE.balance} কয়া কয়িণ`;
+        alert("Withdraw অনুরোধ গ্রহণ করা হয়েছে। অ্যাডমিন পর্যালোচনা করে ম্যানুয়ালি/অটোমেটিক পে-আউট করবে।");
+        slog("Withdraw request created");
+      } else {
+        alert("Withdraw failed: " + (resp.message || ""));
+      }
+    }catch(e){slog("Server error: "+e.message);}
+  });
+
+  // Start init
+  initFromTelegram();
+
+  </script>
+</body>
+</html>
